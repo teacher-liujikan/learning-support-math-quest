@@ -72,6 +72,7 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--line-s);outline
 .st button[disabled]{cursor:default}
 .dot{width:26px;height:26px;margin-left:6px;border-radius:50%;background:var(--surface);border:5px solid var(--c);position:relative;z-index:1}
 .st.done .dot{background:var(--c)}
+.pv-note{border:2px dashed var(--line-r);font-size:15px}
 .st.lock{opacity:.5}
 .st.lock .dot{border-style:dashed}
 .st.open .dot{box-shadow:0 0 0 5px color-mix(in srgb,var(--c) 25%,transparent)}
@@ -492,7 +493,10 @@ let writeChain = Promise.resolve();
 /* ================= 開關卡 ================= */
 // OPEN = null：還沒設定過，全部開放。設定後是 {學生:[開著的關卡]}
 let OPEN=null; const LS_OPEN='mm_open_v1';
-const isOpen=(who,id)=>!OPEN||!!(OPEN[who]&&OPEN[who].includes(id));
+let PREVIEW=false; const PV_NAME='老師預覽';   // 預覽模式：不選名字、不記成績、不受開關限制
+function enterPreview(){PREVIEW=true;student=PV_NAME;S=null;view={name:'map'};render();window.scrollTo(0,0);}
+function leavePreview(){PREVIEW=false;student=null;S=null;try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}view={name:teacherPin?'report':(CFG.mode==='teacher'?'pin':'login')};render();window.scrollTo(0,0);}
+const isOpen=(who,id)=>PREVIEW||!OPEN||!!(OPEN[who]&&OPEN[who].includes(id));
 function loadOpen(cb){
   if(IS_GAS){
     google.script.run.withSuccessHandler(txt=>{try{OPEN=JSON.parse(txt||'null')}catch(e){OPEN=null} cb&&cb();})
@@ -510,6 +514,7 @@ function setOpenCells(list,on){
 }
 
 function persist(sess){
+  if(PREVIEW) return;                // 預覽模式不記成績
   sess.rev = (sess.rev||0)+1;
   const copy = JSON.parse(JSON.stringify(sess));
   const i = sessions.findIndex(s=>s.id===copy.id);
@@ -554,7 +559,7 @@ function mergeSessions(list){
   sessions=list.concat(sessions.filter(s=>!ids.has(s.id)));
 }
 function loadStudent(name){
-  if(!IS_GAS) return;
+  if(!IS_GAS||PREVIEW) return;
   google.script.run.withSuccessHandler(txt=>{
     mergeSessions(JSON.parse(txt||'[]'));
     if(view.name==='map'&&student===name) render();
@@ -715,8 +720,9 @@ function renderMap(){
       <p class="eyebrow">學習扶助・二年級數學</p>
       <h1>闖關地圖</h1>
     </div>
-    <div class="me">${avatar(student,STUDENTS.indexOf(student))}<span class="nm">${esc(student)}</span><button class="btn ghost small" id="switch">換人</button></div>
+    <div class="me">${PREVIEW?'<span class="av" style="background:var(--line-r)">預</span>':avatar(student,STUDENTS.indexOf(student))}<span class="nm">${esc(student)}</span><button class="btn ghost small" id="switch">${PREVIEW?'離開預覽':'換人'}</button></div>
   </header>
+  ${PREVIEW?'<p class="note pv-note"><b>預覽模式</b>：20 關都可以進去，不記成績。關卡裡右上角按「下一題 ▶」可以一題一題看；最後一站的學扶考古題會把那一關的題庫全部列出來。</p>':''}
   <div class="legend">
     <span><i style="background:var(--line-n)"></i>數與計算</span>
     <span><i style="background:var(--line-r)"></i>關係</span>
@@ -742,7 +748,7 @@ function renderMap(){
     <span>${IS_GAS?'作答紀錄會存到老師的後台。':cloud?'作答紀錄會存到雲端，換裝置打開也看得到。':'紀錄只存在這台裝置的瀏覽器裡。'}</span>
     <button class="btn ghost small" id="toReport">老師看結果</button>
   </footer>`}`;
-  $('#switch').addEventListener('click',()=>{student=null;view={name:'login'};render();window.scrollTo(0,0);});
+  $('#switch').addEventListener('click',()=>{if(PREVIEW){leavePreview();return;}student=null;view={name:'login'};render();window.scrollTo(0,0);});
   app.querySelectorAll('[data-level]').forEach(b=>b.addEventListener('click',()=>startLevel(b.dataset.level)));
   $('#toReport')?.addEventListener('click',()=>{view={name:'report'};render();window.scrollTo(0,0)});
 }
@@ -756,7 +762,9 @@ function renderPin(){
     <input id="pin" type="password" autocomplete="current-password" inputmode="numeric">
     <button class="btn" type="submit">進入後台</button>
     <p class="muted" id="pinMsg" role="alert"></p>
-  </form>`;
+  </form>
+  <p><button class="btn ghost small" id="pinPreview">不用密碼，先預覽關卡</button></p>`;
+  $('#pinPreview').addEventListener('click',enterPreview);
   $('#pin').focus();
   $('#pinForm').addEventListener('submit',e=>{
     e.preventDefault();
@@ -788,12 +796,13 @@ function playShell(inner){
   <section class="play">
     <div class="play-top">
       <div class="stage-title"><span class="eyebrow">${S.level}・${done?'全部走完':`第 ${S.si+1} 站／共 ${N} 站`}</span><h2>${st.title}</h2></div>
-      <button class="btn ghost small" id="quit">回地圖</button>
+      <span class="row-btns">${PREVIEW&&!done?'<button class="btn small" id="skip">下一題 ▶</button>':''}<button class="btn ghost small" id="quit">回地圖</button></span>
     </div>
     <div class="track" aria-label="進度">${track}</div>
     ${inner}
   </section>`;
   $('#quit').addEventListener('click',()=>{S=null;view={name:'map'};render();});
+  $('#skip')?.addEventListener('click',()=>{ if(!S.items){S.items=S.all[S.si];S.ii=0;} else S.ii++; nextItem(); });
 }
 function showStageIntro(){
   const st=S.G.stages[S.si];
@@ -1019,6 +1028,7 @@ function renderReport(){
     <div><p class="eyebrow">老師報表</p><h1>全班進度</h1></div>
     <div class="row-btns">
       ${IS_GAS?'<button class="btn ghost small" id="refresh">重新整理</button>':''}
+      <button class="btn small" id="toPreview">預覽關卡</button>
       <button class="btn ghost small" id="back">${student?'回地圖':'回選名字'}</button>
     </div>
   </header>
@@ -1044,6 +1054,7 @@ function renderReport(){
   ${list.length?list.map(sessCard).join(''):`<div class="empty">${esc(who)} 這一關還沒有作答紀錄。</div>`}`:`<div class="empty">${esc(who)} 需要練的關卡都還在製作中。</div>`}
   `;
   $('#back').addEventListener('click',()=>{view={name:student?'map':'login'};render();window.scrollTo(0,0)});
+  $('#toPreview').addEventListener('click',enterPreview);
   $('#refresh')?.addEventListener('click',()=>{$('#refresh').textContent='讀取中…';loadAll(teacherPin,()=>renderReport(),()=>{$('#refresh').textContent='重新整理';});});
   if($('#qr')&&window.QRCode){ new QRCode($('#qr'),{text:CFG.url,width:180,height:180,correctLevel:QRCode.CorrectLevel.M}); }
   $('#copyUrl')?.addEventListener('click',()=>{
@@ -2623,14 +2634,16 @@ Object.keys(GAMES).forEach(id=>{
   const pool=EXAM[id]; if(!pool||!pool.length) return;
   const base=GAMES[id].stages.reduce((a,st)=>a+st.items().length,0);
   const n=Math.min(pool.length, 6, Math.max(4, 22-base));   // 整關大約 20 題上下，20 分鐘內可以寫完
-  GAMES[id]=Object.assign({},GAMES[id],{stages:GAMES[id].stages.concat([{key:'exam',title:'學扶考古題',tip:'最後幾題是學習扶助測驗真的考過的題目，試試看！',items:()=>shuffle(pool).slice(0,n),render:renderExam}])});
+  GAMES[id]=Object.assign({},GAMES[id],{stages:GAMES[id].stages.concat([{key:'exam',title:'學扶考古題',tip:'最後幾題是學習扶助測驗真的考過的題目，試試看！',items:()=>PREVIEW?pool.slice():shuffle(pool).slice(0,n),render:renderExam}])});
 });
 
 
 window.__quest={counts:()=>Object.fromEntries(Object.keys(GAMES).map(id=>[id,GAMES[id].stages.map(st=>st.items().length)]))};
+window.addEventListener('hashchange',()=>{ if(location.hash==='#teacher'||location.hash==='#preview') location.reload(); });
 if(IS_GAS && !window.APP_CFG && google.script.url){
   google.script.url.getLocation(loc=>{
-    CFG.mode=(loc&&loc.parameter&&loc.parameter.mode)==='teacher'?'teacher':'student';
+    CFG.mode=((loc&&loc.parameter&&loc.parameter.mode)==='teacher'||location.hash==='#teacher')?'teacher':'student';
+    if(location.hash==='#preview'){ enterPreview(); return; }
     view={name:CFG.mode==='teacher'?'pin':'login'}; render();
   });
 } else { if(!IS_GAS) loadOpen(); render(); }
