@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <style>:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0;font-size:14px}img{max-width:100%}[hidden]{display:none!important}</style>
+<meta name="robots" content="noindex,nofollow">
 <title>學習扶助闖關地圖</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -71,6 +72,8 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--line-s);outline
 .st button[disabled]{cursor:default}
 .dot{width:26px;height:26px;margin-left:6px;border-radius:50%;background:var(--surface);border:5px solid var(--c);position:relative;z-index:1}
 .st.done .dot{background:var(--c)}
+.st.lock{opacity:.5}
+.st.lock .dot{border-style:dashed}
 .st.open .dot{box-shadow:0 0 0 5px color-mix(in srgb,var(--c) 25%,transparent)}
 .st-name{font-weight:700;font-size:17px;display:block;line-height:1.35}
 .st-meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:3px;font-size:13px;color:var(--ink-2)}
@@ -129,6 +132,11 @@ td.pg-c{border-left:2px solid var(--surface)}
 .pg-legend .pg-c{display:inline-block;min-width:44px;text-align:center;border-radius:6px;padding:2px 6px;margin-left:6px;border:1px solid var(--rule)}
 
 /* ---------- teacher extras ---------- */
+.op{min-width:44px;min-height:34px;border-radius:8px;border:2px solid var(--rule);background:var(--surface-2);color:var(--ink-2);font-weight:700;font-size:14px}
+.op.on{background:var(--good);border-color:var(--good);color:#fff}
+.op-row{display:flex;gap:4px;margin-top:4px}
+.op-mini{border:1px solid var(--rule);background:var(--surface);border-radius:6px;font-size:12px;padding:1px 6px;color:var(--ink-2)}
+.linkish{background:none;border:0;padding:0;color:var(--line-s);font-weight:700;text-decoration:underline;text-underline-offset:3px}
 .row-btns{display:flex;gap:8px;flex-wrap:wrap}
 .pin-form{max-width:360px;display:flex;flex-direction:column;gap:10px}
 .pin-form input{font-size:22px;padding:10px 14px;border-radius:12px;border:2px solid var(--rule);background:var(--surface-2);color:var(--ink);font-family:var(--f-num)}
@@ -358,8 +366,44 @@ details summary{cursor:pointer;color:var(--line-s);font-size:14px;font-weight:50
 .hop{animation:hop .45s ease-out}
 </style>
 <script>
-// 單機版：沒有後台，紀錄存在這台裝置的瀏覽器裡；QR code 指向這個網頁自己的網址
-window.APP_CFG={mode:'all',url:(location.protocol==='http:'||location.protocol==='https:')?location.origin+location.pathname:''};
+// 後台：和國語學習站同一個 Cloudflare 後台（guoyu-class），用班級代碼＋這個網頁的代號分開存。
+// 學生或老師模式由網址的 ?mode=teacher 決定；老師密碼就是國語學習站那一組。
+(function(){
+  const API_URL='https://guoyu-class.tina12345920.workers.dev/api';
+  const C='三甲-XFQ2', OPEN_SEAT=40, KEEP_FULL=8, KEEP_MAX=40;
+  const NAMES=['方宥桐','李語甯','林芝樂','武南疼','陳乙菲','陳奕辰','楊振宇','劉力倫','鄭呈胤','羅侑宗'];
+  const seatOf=n=>NAMES.indexOf(n)+1;
+  const get=async p=>{const r=await fetch(API_URL+'?'+new URLSearchParams(Object.assign({_:Date.now()},p)).toString(),{cache:'no-store'});const j=await r.json();if(!j.ok)throw new Error(j.err==='key'?'密碼不對':(j.err||'連線失敗'));return j};
+  const post=async b=>{const r=await fetch(API_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(b)});const j=await r.json();if(!j.ok)throw new Error(j.err||'連線失敗');return j};
+  const cache={};                       // 'seat|level' -> 這個學生這一關的所有紀錄
+  const isLv=r=>r&&Array.isArray(r.list)&&r.seat>=1&&r.seat<=NAMES.length;
+  const take=recs=>{const out=[];(recs||[]).filter(isLv).forEach(r=>{cache[r.seat+'|'+r.stage]=r.list;out.push(...r.list);});return out};
+  let chain=Promise.resolve();
+  const ready={};                       // 先讀過這位學生的舊紀錄，才可以存，免得蓋掉
+  const ensure=seat=>ready[seat]||(ready[seat]=get({a:'mine',c:C,s:seat}).then(j=>{take(j.recs)}).catch(e=>{delete ready[seat];throw e}));
+  const api={
+    saveSession(json){
+      const s=JSON.parse(json), seat=seatOf(s.student); if(!seat) return Promise.reject(new Error('找不到這位學生'));
+      const k=seat+'|'+s.level;
+      chain=chain.catch(()=>{}).then(()=>ensure(seat)).then(()=>{
+        let list=(cache[k]||[]).filter(x=>x.id!==s.id).concat([s]);
+        list.sort((a,b)=>String(a.startedAt).localeCompare(String(b.startedAt)));
+        if(list.length>KEEP_MAX) list=list.slice(-KEEP_MAX);
+        // 太舊的紀錄只留每一站的分數，不留每一題，免得資料越存越大
+        list=list.map((x,i)=>i>=list.length-KEEP_FULL?x:Object.assign({},x,{stages:x.stages.map(g=>Object.assign({},g,{items:[]}))}));
+        cache[k]=list;
+        return post({a:'save',c:C,s:seat,stage:s.level,rec:{seat,stage:s.level,list,at:Date.now()}});
+      });
+      return chain;
+    },
+    getStudentSessions:n=>{const seat=seatOf(n);const p=get({a:'mine',c:C,s:seat}).then(j=>take(j.recs));ready[seat]=p.then(()=>{}).catch(e=>{delete ready[seat];throw e});return p.then(x=>JSON.stringify(x));},
+    getAllSessions:pin=>get({a:'all',c:C,k:pin}).then(j=>JSON.stringify(take(j.recs))),
+    getOpenMap:()=>get({a:'mine',c:C,s:OPEN_SEAT}).then(j=>{const r=(j.recs||[]).find(x=>x&&x.stage==='open');return JSON.stringify(r&&r.map?r.map:null)}),
+    setOpenLevels:(pin,json)=>post({a:'save',c:C,s:OPEN_SEAT,stage:'open',rec:{seat:OPEN_SEAT,stage:'open',map:JSON.parse(json),at:Date.now()}}),
+  };
+  const mk=(ok,fail)=>new Proxy({},{get:(_,k)=>k==='withSuccessHandler'?f=>mk(f,fail):k==='withFailureHandler'?f=>mk(ok,f):(...a)=>{Promise.resolve().then(()=>api[k](...a)).then(r=>ok&&ok(r),e=>fail&&fail(e));}});
+  window.google={script:{run:mk(),url:{getLocation:cb=>cb({parameter:Object.fromEntries(new URLSearchParams(location.search))})}}};
+})();
 </script>
 </head>
 <body>
@@ -408,9 +452,10 @@ const ls = {
 let db=null, cloud=false, sessions=ls.get(LS_KEY,[]);
 // 執行環境：Google Apps Script（學生掃碼版）或 Claude 頁面
 const IS_GAS = !!(window.google && google.script && google.script.run);
-const CFG = window.APP_CFG || {mode:'all', url:''};
+const CFG = window.APP_CFG || {mode: IS_GAS?'student':'all', url:''};
 // 學生入口（Google 掃碼版）網址：沒有從伺服器拿到時用這個
-const STUDENT_URL = CFG.url;
+const STUDENT_URL = CFG.url || (location.origin+location.pathname);
+if(IS_GAS && !CFG.url) CFG.url = STUDENT_URL;
 let teacherPin = null, saveFailed = false;
 if(IS_GAS){ cloud = true; sessions = []; }
 const STUDENTS=['方宥桐','李語甯','林芝樂','武南疼','陳乙菲','陳奕辰','楊振宇','劉力倫','鄭呈胤','羅侑宗'];
@@ -433,6 +478,26 @@ const ASSIGN={
 const assigned=(who,id)=>!ASSIGN[who]||ASSIGN[who].includes(id);
 const levelCount=who=>ASSIGN[who]?ASSIGN[who].length:Object.keys(LEVELS).length;
 let writeChain = Promise.resolve();
+
+/* ================= 開關卡 ================= */
+// OPEN = null：還沒設定過，全部開放。設定後是 {學生:[開著的關卡]}
+let OPEN=null; const LS_OPEN='mm_open_v1';
+const isOpen=(who,id)=>!OPEN||!!(OPEN[who]&&OPEN[who].includes(id));
+function loadOpen(cb){
+  if(IS_GAS){
+    google.script.run.withSuccessHandler(txt=>{try{OPEN=JSON.parse(txt||'null')}catch(e){OPEN=null} cb&&cb();})
+      .withFailureHandler(e=>{console.warn(e);OPEN=null;cb&&cb();}).getOpenMap();
+  } else { OPEN=ls.get(LS_OPEN,null); cb&&cb(); }
+}
+function setOpenCells(list,on){
+  if(!OPEN){ OPEN={}; STUDENTS.forEach(n=>{OPEN[n]=Object.keys(LEVELS).filter(id=>assigned(n,id));}); }
+  list.forEach(([w,id])=>{const a=new Set(OPEN[w]||[]); on?a.add(id):a.delete(id); OPEN[w]=[...a];});
+  if(IS_GAS){
+    google.script.run.withSuccessHandler(()=>toast(''))
+      .withFailureHandler(e=>toast('開關沒有存到：'+((e&&e.message)||e)+''))
+      .setOpenLevels(teacherPin, JSON.stringify(OPEN));
+  } else ls.set(LS_OPEN,OPEN);
+}
 
 function persist(sess){
   sess.rev = (sess.rev||0)+1;
@@ -486,7 +551,7 @@ function loadStudent(name){
   }).withFailureHandler(e=>console.warn(e)).getStudentSessions(name);
 }
 function loadAll(pin,ok,fail){
-  google.script.run.withSuccessHandler(txt=>{teacherPin=pin;sessions=JSON.parse(txt||'[]');ok&&ok();})
+  google.script.run.withSuccessHandler(txt=>{teacherPin=pin;sessions=JSON.parse(txt||'[]');loadOpen(()=>ok&&ok());})
     .withFailureHandler(e=>fail&&fail(e)).getAllSessions(pin);
 }
 const $ = (s,el=document)=>el.querySelector(s);
@@ -623,12 +688,12 @@ function renderLogin(){
     ${STUDENTS.map((n,i)=>`<button class="kid" data-kid="${esc(n)}">${avatar(n,i)}<span><span class="nm">${esc(n)}</span><br><span class="sub">${ASSIGN[n]?`要闖 ${levelCount(n)} 關`:'關卡還沒設定'}</span></span></button>`).join('')}
   </section>
   ${CFG.mode==='student'?'':`<footer class="foot">
-    <span>${IS_GAS?'老師預覽模式：在這裡作答也會記進試算表。':cloud?'作答紀錄會存到雲端，換裝置打開也看得到。':'紀錄只存在這台裝置的瀏覽器裡。'}</span>
+    <span>${IS_GAS?'老師預覽模式：在這裡作答也會記進紀錄。':cloud?'作答紀錄會存到雲端，換裝置打開也看得到。':'紀錄只存在這台裝置的瀏覽器裡。'}</span>
     <button class="btn ghost small" id="toReport">老師看結果</button>
   </footer>`}`;
   if(window.QRCode&&$('#qrl')&&STUDENT_URL) new QRCode($('#qrl'),{text:STUDENT_URL,width:132,height:132,correctLevel:QRCode.CorrectLevel.M});
   else if($('.login-qr')) $('.login-qr').hidden=true;
-  document.querySelectorAll('[data-kid]').forEach(b=>b.addEventListener('click',()=>{student=b.dataset.kid;repStudent=student;view={name:'map'};render();loadStudent(student);window.scrollTo(0,0);}));
+  document.querySelectorAll('[data-kid]').forEach(b=>b.addEventListener('click',()=>{student=b.dataset.kid;repStudent=student;view={name:'map'};render();loadStudent(student);loadOpen(()=>{if(view.name==='map')render();});window.scrollTo(0,0);}));
   $('#toReport')?.addEventListener('click',()=>{view={name:'report'};render();window.scrollTo(0,0)});
 }
 
@@ -652,9 +717,9 @@ function renderMap(){
       <div class="line ${L.key}">
         <div class="line-head"><span class="line-badge">${L.letter}</span><h3>${L.name}</h3></div>
         <ol class="stations">
-          ${L.ids.filter(id=>assigned(student,id)).map(id=>{const lv=LEVELS[id],st=levelStatus(id);return `
-            <li class="st ${st.done?'done':''} ${st.open?'open':''}">
-              <button data-level="${id}" ${lv.game?'':'disabled'} aria-label="${esc(lv.name)}">
+          ${L.ids.filter(id=>assigned(student,id)).map(id=>{const lv=LEVELS[id],lock=!isOpen(student,id),st=lock?{label:'學習單檢討好就會打開',cls:'',done:false,open:false}:levelStatus(id);return `
+            <li class="st ${st.done?'done':''} ${st.open?'open':''} ${lock?'lock':''}">
+              <button data-level="${id}" ${lv.game&&!lock?'':'disabled'} aria-label="${esc(lv.name)}${lock?'（還沒打開）':''}">
                 <span class="dot"></span>
                 <span><span class="st-name">${esc(lv.name)}</span>
                 <span class="st-meta"><span class="code">${id}</span><span class="pill ${st.cls}">${st.label}</span></span></span>
@@ -664,7 +729,7 @@ function renderMap(){
       </div>`).join('')}
   </section>
   ${CFG.mode==='student'?'':`<footer class="foot">
-    <span>${IS_GAS?'作答紀錄會存到老師的 Google 試算表。':cloud?'作答紀錄會存到雲端，換裝置打開也看得到。':'紀錄只存在這台裝置的瀏覽器裡。'}</span>
+    <span>${IS_GAS?'作答紀錄會存到老師的後台。':cloud?'作答紀錄會存到雲端，換裝置打開也看得到。':'紀錄只存在這台裝置的瀏覽器裡。'}</span>
     <button class="btn ghost small" id="toReport">老師看結果</button>
   </footer>`}`;
   $('#switch').addEventListener('click',()=>{student=null;view={name:'login'};render();window.scrollTo(0,0);});
@@ -675,7 +740,7 @@ function renderMap(){
 /* ================= teacher PIN (Google 版) ================= */
 function renderPin(){
   $('#app').innerHTML=`
-  <header class="login-head"><p class="eyebrow">學習扶助・老師後台</p><h1>輸入老師密碼</h1></header>
+  <header class="login-head"><p class="eyebrow">學習扶助・老師後台</p><h1>輸入老師密碼</h1><p class="muted">和國語學習站老師後台同一組密碼。</p></header>
   <form class="rep pin-form" id="pinForm">
     <label for="pin">密碼</label>
     <input id="pin" type="password" autocomplete="current-password" inputmode="numeric">
@@ -686,13 +751,13 @@ function renderPin(){
   $('#pinForm').addEventListener('submit',e=>{
     e.preventDefault();
     const pin=$('#pin').value.trim(); $('#pinMsg').textContent='讀取中…';
-    loadAll(pin,()=>{view={name:'report'};render();},()=>{$('#pinMsg').textContent='密碼不對，請再試一次。';});
+    loadAll(pin,()=>{view={name:'report'};render();},err=>{$('#pinMsg').textContent=(err&&err.message)||'密碼不對，請再試一次。';});
   });
 }
 
 /* ================= game: NC-2-4-1 ================= */
 function startLevel(id){
-  const G=GAMES[id]; if(!G) return;
+  const G=GAMES[id]; if(!G||!isOpen(student,id)) return;
   S={level:id, G, sess:newSession(id), si:0, ii:0, items:null, all:G.stages.map(st=>st.items()), t0:0};
   view={name:'play'};
   showStageIntro();
@@ -953,6 +1018,8 @@ function renderReport(){
       <p class="url">${esc(CFG.url)}</p><button class="btn small" id="copyUrl">複製網址</button></div>
   </section>`:''}
   ${progressGrid(who)}
+  ${openGrid(who)}
+  ${scoreTable(who,lvList)}
   <h2>${esc(who)}・作答細節</h2>
   ${lv?`<div class="lv-tabs" role="tablist">${lvList.map(id=>`<button role="tab" class="lv-tab ${id===lv?'on':''}" aria-selected="${id===lv}" data-lv="${id}"><span class="code">${id}</span>${esc(SHORT[id]||LEVELS[id].name)}</button>`).join('')}</div>
   <section class="rep">
@@ -975,6 +1042,48 @@ function renderReport(){
   });
   document.querySelectorAll('[data-rep]').forEach(b=>b.addEventListener('click',()=>{repStudent=b.dataset.rep;repLevel=null;renderReport();}));
   document.querySelectorAll('[data-lv]').forEach(b=>b.addEventListener('click',()=>{repLevel=b.dataset.lv;renderReport();}));
+  const keep=fn=>{const y=window.scrollY;fn();renderReport();window.scrollTo(0,y);};
+  document.querySelectorAll('[data-op]').forEach(b=>b.addEventListener('click',()=>{const [w,id]=b.dataset.op.split('|');keep(()=>setOpenCells([[w,id]],OPEN?!isOpen(w,id):false));}));
+  document.querySelectorAll('[data-oprow]').forEach(b=>b.addEventListener('click',()=>{const w=b.dataset.oprow,on=b.dataset.on==='1';keep(()=>setOpenCells(Object.keys(LEVELS).filter(id=>assigned(w,id)).map(id=>[w,id]),on));}));
+  document.querySelectorAll('[data-opall]').forEach(b=>b.addEventListener('click',()=>{const on=b.dataset.opall==='1';keep(()=>setOpenCells(STUDENTS.flatMap(w=>Object.keys(LEVELS).filter(id=>assigned(w,id)).map(id=>[w,id])),on));}));
+}
+function openGrid(who){
+  const cols=LINES.flatMap(L=>L.ids.map(id=>({id,line:L.key}))).filter(c=>STUDENTS.some(n=>assigned(n,c.id)));
+  const row=n=>{
+    const mine=cols.filter(c=>assigned(n,c.id));const on=mine.filter(c=>isOpen(n,c.id)).length;
+    return `<tr class="${n===who?'sel':''}"><th scope="row" class="pg-name">${esc(n)}</th>
+      <td class="pg-sum"><span class="num">${on}/${mine.length}</span><span class="op-row"><button class="op-mini" data-oprow="${esc(n)}" data-on="1">全開</button><button class="op-mini" data-oprow="${esc(n)}" data-on="0">全關</button></span></td>
+      ${cols.map(c=>assigned(n,c.id)?`<td class="pg-c"><button class="op ${isOpen(n,c.id)?'on':''}" data-op="${esc(n)}|${c.id}" aria-pressed="${isOpen(n,c.id)}" aria-label="${esc(n)}・${esc(LEVELS[c.id].name)}">${isOpen(n,c.id)?'開':'關'}</button></td>`:'<td class="pg-c none"></td>').join('')}</tr>`;
+  };
+  return `<section class="rep">
+    <div class="sess-head"><h3>開關卡</h3><div class="row-btns"><button class="btn ghost small" data-opall="1">全部打開</button><button class="btn ghost small" data-opall="0">全部關閉</button></div></div>
+    <p class="note">${OPEN?'學習單檢討好了，就把那一關點成「開」。關著的關卡，學生看得到名字，但是點不進去。':'現在還沒設定過，所有關卡都是開的。先按「全部關閉」，再把學習單已經檢討好的關卡點成「開」。'}</p>
+    <div class="tbl-wrap pg-wrap"><table class="pg">
+      <thead><tr><th class="pg-name">學生</th><th class="pg-sum">開著／全部</th>${cols.map(c=>`<th class="pg-h ${c.line}"><span class="code">${c.id}</span>${SHORT[c.id]||LEVELS[c.id].name}</th>`).join('')}</tr></thead>
+      <tbody>${STUDENTS.map(row).join('')}</tbody>
+    </table></div>
+  </section>`;
+}
+function scoreTable(who,lvList){
+  const md=iso=>{const d=new Date(iso);return `${d.getMonth()+1}/${d.getDate()}`};
+  const rows=lvList.map(id=>{
+    const mine=sessions.filter(s=>s.level===id&&s.student===who).sort((a,b)=>a.startedAt.localeCompare(b.startedAt));
+    const fin=mine.filter(s=>s.finished);
+    const sc=s=>[s.stages.reduce((a,x)=>a+x.correct,0),s.stages.reduce((a,x)=>a+x.total,0)];
+    let best=null;fin.forEach(s=>{const [c,t]=sc(s);if(t&&(!best||c/t>best[0]/best[1]))best=[c,t];});
+    const pass=[];fin.filter(s=>s.passed).forEach(s=>{if(!pass.some(p=>p.day===s.day))pass.push(s);});
+    const last=mine[mine.length-1];const cs=cellState(who,id);
+    return `<tr><td><button class="linkish" data-lv="${id}">${esc(SHORT[id]||LEVELS[id].name)}</button></td>
+      <td>${isOpen(who,id)?'<span class="pill good">開</span>':'<span class="pill">關</span>'}</td>
+      <td><span class="pg-c ${cs.k}" style="display:inline-block;border-radius:6px;padding:1px 8px">${cs.t}</span></td>
+      <td class="n">${fin.length}${mine.length>fin.length?`<span class="muted">（另有 ${mine.length-fin.length} 次沒做完）</span>`:''}</td>
+      <td class="n">${best?best[0]+'/'+best[1]:'—'}</td>
+      <td class="n">${pass[0]?md(pass[0].startedAt):'—'}</td><td class="n">${pass[1]?md(pass[1].startedAt):'—'}</td>
+      <td class="n">${last?md(last.startedAt):'—'}</td></tr>`;}).join('');
+  return `<h2>${esc(who)}・成績總表</h2><section class="rep"><div class="tbl-wrap"><table>
+    <thead><tr><th>關卡</th><th>開關</th><th>狀態</th><th>闖完次數</th><th>最好成績</th><th>第一次過關</th><th>第二次過關</th><th>最近一次</th></tr></thead>
+    <tbody>${rows||'<tr><td colspan="8">沒有要闖的關卡。</td></tr>'}</tbody></table></div>
+    <p class="note">點上面進度表的學生名字換人；點關卡名稱，下面會列出那一關每一次的作答細節。</p></section>`;
 }
 const SHORT={'NC-2-1-1':'1000內的數','NC-2-1-2':'百位換算','NC-2-2-2':'三位數直式','NC-2-3-1':'加減互逆','NC-2-4-1':'估算','NC-2-5-1':'錢幣','NC-2-6-2':'乘法應用','NC-2-7-1':'2、5乘法','NC-2-8-1':'加減兩步驟','NC-2-8-3':'先加減再乘','RC-2-1-1':'＞＝＜','RC-2-2-1':'加法交換','SC-2-3-1':'量長度','NC-2-11-1':'不同單位量','SC-2-1-1':'角頂點邊','SC-2-1-3':'內外部周界','SC-2-4-2':'周長','NC-2-12-1':'容量','NC-2-12-2':'重量','NC-2-13-1':'時鐘'};
 function cellState(n,id){
@@ -2455,7 +2564,12 @@ const GAMES = {
 };
 Object.keys(GAMES).forEach(id=>{ LEVELS[id].game=true; });
 
-render();
+if(IS_GAS && !window.APP_CFG && google.script.url){
+  google.script.url.getLocation(loc=>{
+    CFG.mode=(loc&&loc.parameter&&loc.parameter.mode)==='teacher'?'teacher':'student';
+    view={name:CFG.mode==='teacher'?'pin':'login'}; render();
+  });
+} else { if(!IS_GAS) loadOpen(); render(); }
 })();
 </script>
 
