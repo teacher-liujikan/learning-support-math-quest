@@ -1,0 +1,16 @@
+name = "xuefu-quest"
+main = "src/worker.js"
+compatibility_date = "2026-10-01"
+
+[[durable_objects.bindings]]
+name = "STORE"
+class_name = "QuestStore"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["QuestStore"]
+
+[[rules]]
+type = "Text"
+globs = ["**/*.html"]
+fallthrough = true

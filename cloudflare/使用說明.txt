@@ -1,0 +1,17 @@
+學習扶助闖關地圖：Cloudflare 版
+
+【安裝】
+1. 把整個 xuefu-quest 資料夾解壓縮到電腦裡。
+2. 點兩下 deploy.bat。第一次會開瀏覽器請你登入 Cloudflare，按 Allow。
+3. 黑色視窗最後出現 https://xuefu-quest.（你的帳號）.workers.dev 就是成功了。
+
+【網址】
+學生入口：https://xuefu-quest.（你的帳號）.workers.dev/
+老師後台：https://xuefu-quest.（你的帳號）.workers.dev/?mode=teacher
+
+【第一次進老師後台】
+畫面會請你設定老師密碼（至少 4 個字），之後都用這一組。
+請部署完馬上去設定，不要讓別人先設。
+
+【之後要更新】
+換掉 src 裡的檔案，再點兩下 deploy.bat。網址不會變，紀錄也不會不見。
