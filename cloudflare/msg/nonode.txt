@@ -1,0 +1,5 @@
+
+ Node.js 沒有裝成功。
+ 請到 https://nodejs.org 按綠色的 LTS 按鈕下載安裝（一直按下一步），
+ 裝好後再點兩下 deploy.bat。
+

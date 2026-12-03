@@ -1,0 +1,4 @@
+
+ === 學習扶助闖關地圖：部署到 Cloudflare ===
+ 第一次會開瀏覽器請你登入 Cloudflare，按 Allow 就可以。
+

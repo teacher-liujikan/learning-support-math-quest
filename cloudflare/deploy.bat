@@ -1,14 +1,31 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-echo.
-echo  === 學習扶助闖關地圖：部署到 Cloudflare ===
-echo  第一次會開瀏覽器請你登入 Cloudflare，按「Allow」就可以。
-echo.
-call npx --yes wrangler@4 deploy
-echo.
-echo  上面出現 https://xuefu-quest.……workers.dev 就是成功了。
-echo  學生入口：那個網址
-echo  老師後台：那個網址後面加 /?mode=teacher
-echo.
+type "msg\start.txt"
+
+set "NODEDIR=%ProgramFiles%\nodejs"
+where npx >nul 2>nul
+if not errorlevel 1 goto deploy
+if exist "%NODEDIR%\npx.cmd" goto addpath
+
+type "msg\node.txt"
+winget install -e --id OpenJS.NodeJS.LTS --accept-source-agreements --accept-package-agreements
+if exist "%NODEDIR%\npx.cmd" goto addpath
+type "msg\nonode.txt"
 pause
+exit /b 1
+
+:addpath
+set "PATH=%NODEDIR%;%APPDATA%\npm;%PATH%"
+
+:deploy
+call npx --yes wrangler@4 deploy
+if errorlevel 1 goto failed
+type "msg\ok.txt"
+pause
+exit /b 0
+
+:failed
+type "msg\fail.txt"
+pause
+exit /b 1
